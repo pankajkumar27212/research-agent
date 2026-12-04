@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+pydantic-settings
+langchain
+langchain-community
+langchain-anthropic      # or langchain-openai
+langchain-openai         # needed if using OpenAI embeddings
+langchain-chroma
+langgraph
+tavily-python
+chromadb
+beautifulsoup4
+httpx
+trafilatura              # clean article text extraction
+sse-starlette            # streaming
+pytest
