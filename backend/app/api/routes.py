@@ -1,5 +1,6 @@
 import json
 import uuid
+import time
 
 from fastapi import APIRouter, HTTPException
 from sse_starlette.sse import EventSourceResponse
@@ -24,6 +25,10 @@ def _detail(node: str, update: dict) -> dict:
         return {"pages_seen": len(update.get("seen_urls", []))}
     if node == "grade":
         return {"relevant_chunks": len(update.get("relevant_chunks", []))}
+    if node == "verify":
+        v = update.get("verification", {})
+        return {"checked": v.get("checked", 0), "supported": v.get("supported", 0),
+                "removed": v.get("removed", 0), "skipped": v.get("skipped", False)}
     return {}
 
 
@@ -42,20 +47,25 @@ async def stream_run(run_id: str):
 
     async def events():
         final: dict = {}
+        t0 = last = time.time()
         try:
             async for event in graph.astream(
                 {"query": query, "collection": run_id}, stream_mode="updates"
             ):
                 for node, update in event.items():
                     final.update(update or {})
+                    now = time.time()
+                    print(f"[timing] {node}: {now - last:.1f}s")
+                    last = now
                     yield {"event": "step",
                            "data": json.dumps({"node": node, **_detail(node, update)})}
+            print(f"[timing] total: {time.time() - t0:.1f}s")
             yield {"event": "done",
                    "data": json.dumps({"report": final.get("report", ""),
-                                       "citations": final.get("citations", [])})}
+                                       "citations": final.get("citations", []),
+                                       "verification": final.get("verification")})}
         except Exception as e:
             yield {"event": "error", "data": json.dumps({"message": str(e)})}
         finally:
-            drop_store(run_id)           # free the vector store even on errors or disconnects
-
+            drop_store(run_id)
     return EventSourceResponse(events())

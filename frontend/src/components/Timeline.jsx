@@ -4,6 +4,7 @@ const LABELS = {
   grade: "Grading sources",
   rewrite: "Not enough evidence, rewriting queries",
   synthesize: "Writing the report",
+  verify: "Verifying claims against sources",
 };
 
 function Detail({ step }) {
@@ -21,7 +22,15 @@ function Detail({ step }) {
       return <p className="detail">{step.pages_seen} pages collected so far</p>;
     case "grade":
       return <p className="detail">{step.relevant_chunks} relevant passages kept</p>;
-    default:
+    case "verify":
+      return (
+        <p className="detail">
+          {step.skipped
+            ? "Verification skipped"
+            : `${step.supported}/${step.checked} claims fully supported, ${step.removed} removed`}
+        </p>
+      );
+      default:
       return null;
   }
 }

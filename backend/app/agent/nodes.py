@@ -1,4 +1,6 @@
 import re
+from collections import Counter
+from typing import Literal
 from concurrent.futures import ThreadPoolExecutor
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -142,3 +144,148 @@ def synthesize(state: ResearchState) -> dict:
     used = {int(n) for n in re.findall(r"\[(\d+)\]", report)}
     citations = [s for s in source_ids.values() if s["id"] in used]
     return {"report": report, "citations": citations}
+
+# ---------------------------------------------------------------- verification
+
+BATCH_CLAIMS = 12
+REMOVE_UNSUPPORTED = True   # False = keep everything and only report the verdicts
+
+CITE = re.compile(r"\[(\d+)\]")
+BULLET = re.compile(r"^(\s*(?:[*\-+]|\d+\.)\s+)")
+# split into sentences, but never between a sentence and its trailing [n] marker
+SENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?!\[\d)|(?<=\])\s+(?=[A-Z])")
+
+
+class ClaimVerdict(BaseModel):
+    claim_id: int = Field(description="Id of the claim being judged")
+    verdict: Literal["supported", "partial", "unsupported"]
+    reason: str = Field(description="One short sentence explaining the verdict")
+
+
+class Verdicts(BaseModel):
+    verdicts: list[ClaimVerdict]
+
+
+def _extract_claims(report: str) -> list[dict]:
+    """Every sentence that carries at least one [n] citation."""
+    claims = []
+    for li, line in enumerate(report.split("\n")):
+        s = line.strip()
+        if not s or s.startswith("#") or set(s) <= set("-*_ "):
+            continue
+        body = BULLET.sub("", line, count=1)
+        for si, sent in enumerate(SENT_SPLIT.split(body)):
+            ids = sorted({int(n) for n in CITE.findall(sent)})
+            if ids:
+                claims.append({
+                    "id": len(claims), "line": li, "sent": si,
+                    "text": sent.strip(), "source_ids": ids,
+                })
+    return claims
+
+
+def _remove_claims(report: str, bad: set[tuple[int, int]]) -> str:
+    """Drop the (line, sentence) positions in `bad`, keeping everything else intact."""
+    out = []
+    for li, line in enumerate(report.split("\n")):
+        m = BULLET.match(line)
+        prefix = m.group(1) if m else ""
+        sents = SENT_SPLIT.split(line[len(prefix):])
+        kept = [s for si, s in enumerate(sents) if (li, si) not in bad]
+        if len(kept) == len(sents):
+            out.append(line)                       # untouched
+        elif kept:
+            out.append(prefix + " ".join(kept))    # some sentences removed
+        # else: every sentence was removed, so drop the line
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+
+
+def _evidence(chunks: list[dict], citations: list[dict]) -> dict[int, str]:
+    """citation id -> the passages that were given to the writer for that source."""
+    by_url: dict[str, list[str]] = {}
+    for ch in chunks:
+        by_url.setdefault(ch["url"], []).append(ch["text"])
+    return {
+        c["id"]: "\n---\n".join(by_url.get(c["url"], []))[:4000]
+        for c in citations
+    }
+
+
+def _skipped(draft: str, why: str) -> dict:
+    return {"draft_report": draft,
+            "verification": {"skipped": True, "reason": why, "checked": 0}}
+
+
+def verify(state: ResearchState) -> dict:
+    draft = state.get("report", "")
+    citations = state.get("citations", [])
+    claims = _extract_claims(draft)
+    if not claims or not citations:
+        return _skipped(draft, "no cited claims to check")
+
+    evidence = _evidence(state.get("relevant_chunks", []), citations)
+    verdicts: dict[int, tuple[str, str]] = {}
+
+    # claims citing only sources that do not exist are unsupported without asking the LLM
+    to_judge = []
+    for c in claims:
+        known = [i for i in c["source_ids"] if i in evidence]
+        if not known:
+            verdicts[c["id"]] = ("unsupported", "Cites a source that was not provided.")
+        else:
+            c["known"] = known
+            to_judge.append(c)
+
+    llm = get_llm().with_structured_output(Verdicts)
+    try:
+        for i in range(0, len(to_judge), BATCH_CLAIMS):
+            batch = to_judge[i : i + BATCH_CLAIMS]
+            ids = sorted({s for c in batch for s in c["known"]})
+            sources = "\n\n".join(f"[Source {s}]\n{evidence[s]}" for s in ids)
+            listing = "\n".join(f"[claim {c['id']}] {c['text']}" for c in batch)
+            out = llm.invoke([
+                SystemMessage(content=prompts.VERIFY_SYSTEM),
+                HumanMessage(content=f"Sources:\n{sources}\n\nClaims:\n{listing}"),
+            ])
+            for v in out.verdicts:
+                verdicts[v.claim_id] = (v.verdict, v.reason)
+    except Exception as e:                         # fail open: never lose the report
+        print(f"[verify] skipped: {e}")
+        return _skipped(draft, "verifier unavailable")
+
+    judged = [c for c in claims if c["id"] in verdicts]
+    counts = Counter(verdicts[c["id"]][0] for c in judged)
+    bad = {(c["line"], c["sent"]) for c in judged if verdicts[c["id"]][0] == "unsupported"}
+
+    final, removed = draft, 0
+    if REMOVE_UNSUPPORTED and bad and len(bad) < len(claims):   # never empty the report
+        final, removed = _remove_claims(draft, bad), len(bad)
+
+    used = {int(n) for n in CITE.findall(final)}
+    new_citations = [c for c in citations if c["id"] in used]
+
+    print(f"[verify] {counts['supported']}/{len(judged)} supported, "
+          f"{counts['partial']} partial, {removed} removed")
+
+    return {
+        "draft_report": draft,
+        "report": final,
+        "citations": new_citations,
+        "verification": {
+            "checked": len(judged),
+            "supported": counts["supported"],
+            "partial": counts["partial"],
+            "unsupported": counts["unsupported"],
+            "removed": removed,
+            "claims": [
+                {
+                    "text": c["text"],
+                    "verdict": verdicts[c["id"]][0],
+                    "reason": verdicts[c["id"]][1],
+                    "source_ids": c["source_ids"],
+                    "removed": bool(removed) and (c["line"], c["sent"]) in bad,
+                }
+                for c in judged
+            ],
+        },
+    }

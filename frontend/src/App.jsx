@@ -106,7 +106,9 @@ export default function App() {
         </div>
       )}
 
-      {result && <Report report={result.report} citations={result.citations} />}
+      {result && (<Report
+    report={result.report}
+    citations={result.citations} verification={result.verification}/>)}
     </main>
   );
 }
