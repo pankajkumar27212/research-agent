@@ -24,7 +24,41 @@ function ExternalLink({ href, children, title }) {
   );
 }
 
-export default function Report({ report, citations }) {
+const VERDICT_LABEL = {
+  supported: "Supported",
+  partial: "Partly supported",
+  unsupported: "Unsupported",
+};
+
+function Verification({ v }) {
+  if (!v || v.skipped || !v.checked) return null;
+  const pct = Math.round((v.supported / v.checked) * 100);
+  return (
+    <details className="verify">
+      <summary>
+        <strong>{pct}% of claims fully supported</strong>
+        <span>
+          {" "}
+          · {v.checked} checked · {v.partial} partial · {v.removed} removed
+        </span>
+      </summary>
+      <ul>
+        {v.claims.map((c, i) => (
+          <li key={i} className={`claim ${c.verdict}`}>
+            <span className="badge">
+              {VERDICT_LABEL[c.verdict] || c.verdict}
+              {c.removed ? " (removed)" : ""}
+            </span>
+            <span className="claim-text">{c.text.replace(/\*\*/g, "")}</span>
+            {c.reason && <em className="reason">{c.reason}</em>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export default function Report({ report, citations, verification }) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -44,6 +78,8 @@ export default function Report({ report, citations }) {
           {copied ? "Copied" : "Copy markdown"}
         </button>
       </div>
+
+      <Verification v={verification} />
 
       <ReactMarkdown components={{ a: ExternalLink }}>
         {linkCitations(report, citations)}

@@ -27,5 +27,10 @@ print("\n" + final["report"])
 print("\nSources:")
 for c in final["citations"]:
     print(f"[{c['id']}] {c['title']} - {c['url']}")
-
+v = final.get("verification", {})
+print(f"\nVerification: {v.get('supported')}/{v.get('checked')} supported, "
+      f"{v.get('partial')} partial, {v.get('removed')} removed")
+for c in v.get("claims", []):
+    if c["verdict"] != "supported":
+        print(f"  [{c['verdict']}] {c['text'][:90]}... -> {c['reason']}")
 drop_store(collection)

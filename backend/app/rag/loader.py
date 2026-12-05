@@ -12,7 +12,11 @@ def search_web(query: str, max_results: int = 5) -> list[dict]:
         for r in res["results"]
     ]
 
-def fetch_page(url: str, timeout: int = 10) -> str | None:
+from concurrent.futures import ThreadPoolExecutor
+
+MAX_CHARS = 8000
+
+def fetch_page(url: str, timeout: int = 6) -> str | None:
     try:
         r = httpx.get(
             url,
@@ -25,12 +29,14 @@ def fetch_page(url: str, timeout: int = 10) -> str | None:
         return None
     return trafilatura.extract(r.text, include_comments=False)
 
-MAX_CHARS = 8000
-
 def load_documents(query: str, max_results: int = 5) -> list[dict]:
-    docs = []
-    for hit in search_web(query, max_results):
+    hits = search_web(query, max_results)
+
+    def one(hit):
         text = fetch_page(hit["url"]) or hit["snippet"]
         if text and len(text) > 50:
-            docs.append({"url": hit["url"], "title": hit["title"], "text": text[:MAX_CHARS]})
-    return docs
+            return {"url": hit["url"], "title": hit["title"], "text": text[:MAX_CHARS]}
+        return None
+
+    with ThreadPoolExecutor(max_workers=max_results) as ex:
+        return [d for d in ex.map(one, hits) if d]
