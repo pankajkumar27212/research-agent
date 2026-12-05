@@ -1,6 +1,19 @@
+# secrets
 .env
+.env.*
+!.env.example
+
+# python
 .venv/
 __pycache__/
+*.pyc
+.pytest_cache/
+
+# node
 node_modules/
-chroma_db/
 dist/
+
+# misc
+chroma_db/
+.vscode/
+.DS_Store
