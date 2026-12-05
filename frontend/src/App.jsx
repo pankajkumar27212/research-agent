@@ -17,6 +17,7 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const cancelRef = useRef(null);
+  const tokenRef = useRef(0);
 
   // close the stream if the component unmounts mid-run
   useEffect(() => () => cancelRef.current?.(), []);
@@ -26,6 +27,7 @@ export default function App() {
     if (text.length < 3 || status === "running") return;
 
     cancelRef.current?.();
+    const token = ++tokenRef.current;
     setStatus("running");
     setSteps([]);
     setResult(null);
@@ -33,6 +35,7 @@ export default function App() {
 
     try {
       const runId = await createRun(text);
+      if (token !== tokenRef.current) return; // cancelled while the run was being created
       cancelRef.current = streamRun(runId, {
         onStep: (s) => setSteps((prev) => [...prev, s]),
         onDone: (r) => {
@@ -45,9 +48,18 @@ export default function App() {
         },
       });
     } catch (e) {
+      if (token !== tokenRef.current) return;
       setError(e.message);
       setStatus("error");
     }
+  }
+
+  function cancel() {
+    tokenRef.current++;
+    cancelRef.current?.();
+    cancelRef.current = null;
+    setSteps([]);
+    setStatus("idle");
   }
 
   function onSubmit(e) {
@@ -75,9 +87,15 @@ export default function App() {
           disabled={running}
           autoFocus
         />
-        <button type="submit" disabled={running || query.trim().length < 3}>
-          {running ? "Researching…" : "Research"}
-        </button>
+        {running ? (
+          <button type="button" className="cancel" onClick={cancel}>
+            Cancel
+          </button>
+        ) : (
+          <button type="submit" disabled={query.trim().length < 3}>
+            Research
+          </button>
+        )}
       </form>
 
       {status === "idle" && (
@@ -106,9 +124,13 @@ export default function App() {
         </div>
       )}
 
-      {result && (<Report
-    report={result.report}
-    citations={result.citations} verification={result.verification}/>)}
+      {result && (
+        <Report
+          report={result.report}
+          citations={result.citations}
+          verification={result.verification}
+        />
+      )}
     </main>
   );
 }

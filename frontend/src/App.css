@@ -270,3 +270,11 @@ button {
 .app {
   text-align: left;
 }
+.search button.cancel {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.search button.cancel:hover {
+  border-color: var(--accent);
+}
