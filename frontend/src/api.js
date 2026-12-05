@@ -7,11 +7,23 @@ export async function createRun(query) {
     body: JSON.stringify({ query }),
   });
   if (!res.ok) {
-    throw new Error(
-      res.status === 422
-        ? "Query must be between 3 and 500 characters."
-        : `Could not start research (HTTP ${res.status}). Is the backend running?`
-    );
+    let detail = "";
+    try {
+      detail = (await res.json()).detail;
+    } catch {
+      /* no JSON body */
+    }
+    if (res.status === 422) {
+      throw new Error("Query must be between 3 and 500 characters.");
+    }
+    if (res.status === 429) {
+      throw new Error(
+        typeof detail === "string" && detail
+          ? detail
+          : "The server is busy. Try again in a moment."
+      );
+    }
+    throw new Error(`Could not start research (HTTP ${res.status}). Is the backend running?`);
   }
   const { run_id } = await res.json();
   return run_id;
