@@ -13,10 +13,14 @@ from app.rag.chunker import chunk_documents
 from app.rag.loader import load_documents
 from app.rag.retriever import retrieve
 from app.rag.vectorstore import add_chunks
+from app.cache import TTLCache
+from app.cache import cancelled_runs
 
+_plan_cache = TTLCache(max_items=100, ttl=6 * 3600)
+_rewrite_cache = TTLCache(max_items=200, ttl=6 * 3600)
 MIN_RELEVANT = 4   # enough evidence to write a report
 MAX_RETRIES = 2
-TOP_K = 4
+TOP_K = 3
 
 
 class Queries(BaseModel):
@@ -39,10 +43,18 @@ def _as_text(content) -> str:
     return "".join(parts)
 
 def plan(state: ResearchState) -> dict:
-    llm = get_llm().with_structured_output(Queries)
-    out = llm.invoke([SystemMessage(content=prompts.PLAN_SYSTEM), HumanMessage(content=state["query"])])
+    key = state["query"].strip().lower()
+    hit, subs = _plan_cache.get(key)
+    if not hit:
+        llm = get_llm().with_structured_output(Queries)
+        out = llm.invoke([
+            SystemMessage(content=prompts.PLAN_SYSTEM),
+            HumanMessage(content=state["query"]),
+        ])
+        subs = out.sub_questions[:4]
+        _plan_cache.set(key, subs)
     return {
-        "sub_questions": out.sub_questions[:4],
+        "sub_questions": subs,
         "retry_count": 0,
         "seen_urls": [],
         "relevant_chunks": [],
@@ -50,6 +62,8 @@ def plan(state: ResearchState) -> dict:
 
 
 def search(state: ResearchState) -> dict:
+    if state["collection"] in cancelled_runs:
+        return {}
     seen = set(state.get("seen_urls", []))
     new_docs = []
 
@@ -83,7 +97,7 @@ def grade(state: ResearchState) -> dict:
     cands = list(candidates.values())
 
     if cands:
-        listing = "\n\n".join(f"[{i}] {c['text'][:600]}" for i, c in enumerate(cands))
+        listing = "\n\n".join(f"[{i}] {c['text'][:400]}" for i, c in enumerate(cands))
         llm = get_llm().with_structured_output(Grades)
         out = llm.invoke([
             SystemMessage(content=prompts.GRADE_SYSTEM),
@@ -104,16 +118,21 @@ def route_after_grade(state: ResearchState) -> str:
 
 
 def rewrite(state: ResearchState) -> dict:
-    titles = sorted({c["title"] for c in state["relevant_chunks"] if c.get("title")})
-    msg = (
-        f"Original question: {state['query']}\n"
-        f"Queries already tried: {state['sub_questions']}\n"
-        f"Sources found so far: {titles or 'none'}"
-    )
-    llm = get_llm().with_structured_output(Queries)
-    out = llm.invoke([SystemMessage(content=prompts.REWRITE_SYSTEM), HumanMessage(content=msg)])
+    key = (state["query"].strip().lower(), tuple(state["sub_questions"]))
+    hit, subs = _rewrite_cache.get(key)
+    if not hit:
+        titles = sorted({c["title"] for c in state["relevant_chunks"] if c.get("title")})
+        msg = (
+            f"Original question: {state['query']}\n"
+            f"Queries already tried: {state['sub_questions']}\n"
+            f"Sources found so far: {titles or 'none'}"
+        )
+        llm = get_llm().with_structured_output(Queries)
+        out = llm.invoke([SystemMessage(content=prompts.REWRITE_SYSTEM), HumanMessage(content=msg)])
+        subs = out.sub_questions[:3]
+        _rewrite_cache.set(key, subs)
     return {
-        "sub_questions": out.sub_questions[:3],
+        "sub_questions": subs,
         "retry_count": state.get("retry_count", 0) + 1,
     }
 
@@ -215,8 +234,10 @@ def _skipped(draft: str, why: str) -> dict:
     return {"draft_report": draft,
             "verification": {"skipped": True, "reason": why, "checked": 0}}
 
-
+ENABLE_VERIFY = True
 def verify(state: ResearchState) -> dict:
+    if not ENABLE_VERIFY:
+        return _skipped(state.get("report", ""), "disabled")
     draft = state.get("report", "")
     citations = state.get("citations", [])
     claims = _extract_claims(draft)
