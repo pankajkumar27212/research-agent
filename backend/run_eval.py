@@ -137,7 +137,7 @@ def write_outputs(rows: list[dict], s: dict, audit_size: int) -> None:
         f"- Fully supported: {pct(s['faithfulness_draft'])} of claims in the draft report",
         f"- Fully or partly supported: {pct(s['supported_or_partial'])}",
         f"- Unsupported claims removed: {s['claims_removed']}",
-        f"- Median latency: {s['median_seconds']}s (max {s['max_seconds']}s)",
+            f"- Median latency: {s['median_seconds']}s (p90 {s['p90_seconds']}s, max {s['max_seconds']}s); {s['stalled_runs']} run(s) over 300s excluded as quota stalls",
         f"- Runs that needed a query rewrite: {pct(s['retry_rate'])}",
         f"- Average sources per report: {s['avg_sources']}",
         "",
