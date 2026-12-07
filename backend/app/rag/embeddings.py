@@ -19,7 +19,9 @@ def _normalize(vec: list[float]) -> list[float]:
     n = math.sqrt(sum(x * x for x in vec)) or 1.0
     return [x / n for x in vec]
 
-
+class EmbeddingQuotaError(RuntimeError):
+    """The embedding quota is still exhausted after all backoff attempts."""
+    
 class GeminiEmbeddings(Embeddings):
     def __init__(self, model: str = settings.embedding_model, dim: int = settings.embedding_dim):
         self.model = model
@@ -44,7 +46,7 @@ class GeminiEmbeddings(Embeddings):
                 continue
             r.raise_for_status()
             return r.json()
-        raise RuntimeError("Gemini embeddings: rate limit exceeded after retries")
+        raise EmbeddingQuotaError("Embedding quota exhausted. Wait and try again later.")
 
     def _embed(self, texts: list[str], task_type: str) -> list[list[float]]:
         results: list = [None] * len(texts)

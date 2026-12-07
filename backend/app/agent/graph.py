@@ -3,16 +3,23 @@ from langgraph.types import RetryPolicy
 
 from app.agent.nodes import grade, plan, rewrite, route_after_grade, search, synthesize, verify
 from app.agent.state import ResearchState
+from app.rag.embeddings import EmbeddingQuotaError
 
 _TRANSIENT = (
     "429", "502", "503", "504",
     "resource_exhausted", "rate limit", "quota",
-    "unavailable", "overloaded",
-    "timeout", "timed out", "connection reset", "connection error",
+    "unavailable", "overloaded", "temporarily",
+    "timeout", "timed out",
+    "connection reset", "connection error", "connection aborted",
+    "connectionerror", "connecterror", "remotedisconnected",
+    "remote end closed", "remoteprotocolerror", "readerror",
 )
 
 
+
 def is_transient(exc: Exception) -> bool:
+    if isinstance(exc, EmbeddingQuotaError):
+        return False
     text = f"{type(exc).__name__} {exc}".lower()
     return any(k in text for k in _TRANSIENT)
 
