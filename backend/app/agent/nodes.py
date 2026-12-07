@@ -60,7 +60,14 @@ def plan(state: ResearchState) -> dict:
         "relevant_chunks": [],
     }
 
+def _safe_load(q: str) -> list[dict]:
+    try:
+        return load_documents(q, max_results=2)
+    except Exception as e:
+        print(f"[search] query failed ({type(e).__name__}): {q}")
+        return []
 
+    
 def search(state: ResearchState) -> dict:
     if state["collection"] in cancelled_runs:
         return {}
@@ -69,10 +76,7 @@ def search(state: ResearchState) -> dict:
 
     # run all sub-question searches in parallel, 2 pages each
     with ThreadPoolExecutor(max_workers=4) as ex:
-        results = ex.map(
-            lambda q: load_documents(q, max_results=2),
-            state["sub_questions"],
-        )
+        results = ex.map(_safe_load, state["sub_questions"])
         for docs in results:
             for d in docs:
                 if d["url"] not in seen:        # skip pages already fetched

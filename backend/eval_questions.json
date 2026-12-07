@@ -1,0 +1,17 @@
+[
+  "What are the main differences between LangGraph and LangChain?",
+  "How does retrieval-augmented generation reduce hallucinations?",
+  "Compare vector databases: Qdrant vs Pinecone vs pgvector",
+  "What is the difference between REST and GraphQL APIs, and when should each be used?",
+  "How does the Transformer attention mechanism work?",
+  "What are the trade-offs between SQL and NoSQL databases?",
+  "How does Docker differ from virtual machines?",
+  "What is the CAP theorem and how does it apply to distributed databases?",
+  "How does the OAuth 2.0 authorization code flow work?",
+  "What are the main benefits and risks of a microservices architecture?",
+  "How is a large language model fine-tuned with LoRA?",
+  "What is the difference between supervised, unsupervised and reinforcement learning?",
+  "How does Kubernetes handle autoscaling?",
+  "What causes the vanishing gradient problem and how is it mitigated?",
+  "How do server-sent events compare to WebSockets?"
+]
