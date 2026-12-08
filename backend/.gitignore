@@ -17,3 +17,5 @@ dist/
 chroma_db/
 .vscode/
 .DS_Store
+
+backend/eval_results/
