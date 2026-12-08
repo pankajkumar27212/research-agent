@@ -72,9 +72,9 @@ export default function App() {
   return (
     <main className="app">
       <header>
-        <h1>AI Research Assistant</h1>
+        <h1>VerifyIQ</h1>
         <p className="tagline">
-          Searches the web, grades the sources, and writes a cited report.
+          Searches the web, writes a cited report, and fact-checks its own claims.
         </p>
       </header>
 
