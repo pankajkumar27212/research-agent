@@ -3,14 +3,15 @@ import json
 import logging
 import time
 import uuid
+from collections import defaultdict, deque
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from sse_starlette.sse import EventSourceResponse
 
 from app.agent.graph import graph
+from app.config import settings
 from app.rag.vectorstore import drop_store
 from app.schemas import ResearchCreated, ResearchRequest
-from app.cache import cancelled_runs
 
 log = logging.getLogger("research")
 router = APIRouter(prefix="/research", tags=["research"])
@@ -21,6 +22,36 @@ PENDING_TTL = 60       # seconds a created run waits for its stream to open
 
 _pending: dict[str, tuple[str, float]] = {}   # run_id -> (query, created_at)
 _active = 0
+_ip_hits: dict[str, deque] = defaultdict(deque)
+_daily = {"day": "", "count": 0}
+
+
+def _client_ip(request: Request) -> str:
+    # behind Render's proxy the real client is the first X-Forwarded-For entry
+    fwd = request.headers.get("x-forwarded-for")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _check_limits(ip: str) -> None:
+    now = time.time()
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    if _daily["day"] != today:
+        _daily.update(day=today, count=0)
+    if _daily["count"] >= settings.max_runs_per_day:
+        raise HTTPException(429, "The demo's daily limit has been reached. Please try again tomorrow.")
+
+    hits = _ip_hits[ip]
+    while hits and now - hits[0] > 3600:
+        hits.popleft()
+    if len(hits) >= settings.max_runs_per_ip_per_hour:
+        raise HTTPException(
+            429,
+            f"Demo limit: {settings.max_runs_per_ip_per_hour} research runs per hour. Please try again later.",
+        )
+    hits.append(now)
+    _daily["count"] += 1
 
 
 def _purge_pending() -> None:
@@ -57,13 +88,14 @@ def _detail(node: str, update: dict) -> dict:
 
 
 @router.post("", response_model=ResearchCreated)
-def create_run(req: ResearchRequest):
+def create_run(req: ResearchRequest, request: Request):
     _purge_pending()
     if _active + len(_pending) >= MAX_CONCURRENT:
         raise HTTPException(
             status_code=429,
             detail="The server is busy with other research runs. Try again in a moment.",
         )
+    _check_limits(_client_ip(request))
     run_id = uuid.uuid4().hex[:12]
     _pending[run_id] = (req.query, time.time())
     return {"run_id": run_id}
@@ -105,7 +137,6 @@ async def stream_run(run_id: str):
             log.exception("research run %s failed", run_id)
             yield {"event": "error", "data": json.dumps({"message": _friendly(e)})}
         finally:
-            cancelled_runs.add(run_id)
             _active -= 1
             drop_store(run_id)   # also runs when the browser cancels or disconnects
 
